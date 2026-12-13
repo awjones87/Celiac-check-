@@ -1,206 +1,379 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#176b50">
-<title>CeliacCheck V2</title>
+
+/* CELIACCHECK V3 — BARCODE SCANNER */
+
+document.title = "CeliacCheck V3";
+
+document.querySelector("header div").textContent =
+"Gluten-free product companion · V3";
+
+document.querySelector("main > p:last-child").textContent =
+"CeliacCheck V3 · Product data from Open Food Facts and reviewed packaging evidence.";
+
+const scannerPanel = document.createElement("div");
+
+scannerPanel.innerHTML = `
 <style>
-*{box-sizing:border-box}
-body{margin:0;background:#f4f7f5;color:#18231f;font:16px -apple-system,BlinkMacSystemFont,sans-serif}
-header{background:#176b50;color:white;padding:24px 20px}
-header h1{margin:0;font-size:27px}
-main{max-width:720px;margin:auto;padding:16px}
-p{line-height:1.5}
-form{display:flex;gap:8px}
-input{flex:1;min-width:0;padding:14px;border:1px solid #ccd8d0;border-radius:12px;font-size:16px}
-button{background:#176b50;color:white;border:0;border-radius:12px;padding:14px;font-size:16px;font-weight:bold}
-button:disabled{opacity:.5}
-.panel{background:white;border:1px solid #dce6e0;border-radius:16px;padding:16px;margin-top:16px}
-.note{color:#68756f;font-size:13px}
-.green{background:#e4f3eb;color:#14583d}
-.yellow{background:#fff3d7;color:#76500a}
-.red{background:#fde8e6;color:#9c2922}
-.gray{background:#edf1ef;color:#46534d}
-.status{padding:12px;border-radius:10px;font-weight:bold;margin:12px 0}
-.item{display:flex;gap:12px;width:100%;text-align:left;background:white;color:#18231f;border-bottom:1px solid #dce6e0;border-radius:0;padding:14px 0}
-.item img{width:65px;height:80px;object-fit:contain}
-.item div{flex:1}
-.ingredient{padding:12px 0;border-bottom:1px solid #eee}
-.warning{background:#fff8e8;padding:12px;border-radius:10px;font-size:13px}
-a{color:#176b50}
-h2{font-size:23px}
-h3{font-size:17px}
+.scan-button{
+  width:100%;
+  padding:20px;
+  font-size:20px;
+  margin-bottom:12px;
+}
+.scan-video{
+  width:100%;
+  max-height:340px;
+  object-fit:contain;
+  background:#111;
+  border-radius:12px;
+}
+.scan-secondary{
+  background:#e4f3eb;
+  color:#176b50;
+}
+#barcode-form{
+  margin-top:12px;
+}
+#camera-panel{
+  margin-bottom:12px;
+}
 </style>
-</head>
-<body>
-<header>
-<h1>CeliacCheck</h1>
-<div>Gluten-free product companion · V2</div>
-</header>
-<main>
-<h2>Check a food product</h2>
-<form id="search">
-<input id="query" placeholder="Search product or brand" required>
-<button id="go">Search</button>
-</form>
-<p id="message" class="note">U.S. and English-language products prioritized.</p>
-<section id="results"></section>
-<section id="detail"></section>
-<div class="panel">
-<strong>About our assessments</strong>
-<p class="note">A gluten-free label is different from independent certification. Ingredient screening cannot establish manufacturing controls or measure gluten content.</p>
+
+<button id="scan-start" class="scan-button">
+  ▥ Scan Barcode
+</button>
+
+<div id="camera-panel" hidden>
+  <video id="scan-video"
+    class="scan-video"
+    autoplay muted playsinline>
+  </video>
+  <p class="note">
+    Hold the barcode steady in front of the camera.
+  </p>
+  <button id="scan-stop" class="scan-secondary">
+    Close Camera
+  </button>
 </div>
-<p class="note">CeliacCheck V2 · Product data from Open Food Facts and reviewed packaging evidence.</p>
-</main>
-<script>
-const $=s=>document.querySelector(s);
-const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const daring={
-code:"0860005665280",
-product_name:"Buffalo Plant Chicken Wings",
-brands:"Daring",
-quantity:"8 oz",
-countries:"United States",
-countries_tags:["en:united-states"],
-lang:"en",
-reviewed:true,
-ingredients_text:"Water, Soy Protein Concentrate, Vegetable Oil (Sunflower and/or Canola), Yellow Corn Flour, Rice Flour, Salt, Tapioca Starch, Corn Starch, Spices, Natural Flavor, Dried Garlic, White Distilled Vinegar, Dried Onion, Cayenne Pepper Sauce (Aged Cayenne Peppers, Salt, Garlic, Distilled Vinegar), Olive Oil, Paprika Extract, Xanthan Gum",
-allergens:"Soy"
+
+<form id="barcode-form">
+  <input id="barcode-input"
+    inputmode="numeric"
+    placeholder="Enter barcode manually"
+    required>
+  <button id="barcode-go">Check</button>
+</form>
+
+<p id="scan-message" class="note">
+  Scan or enter a grocery product barcode.
+</p>
+
+<hr style="border:0;border-top:1px solid #dce6e0;margin:20px 0">
+`;
+
+$("#search").before(scannerPanel);
+
+let scanControls = null;
+let scannerActive = false;
+let scanSession = 0;
+let lookupSession = 0;
+let libraryPromise = null;
+
+function loadScanner(){
+  if(window.ZXingBrowser){
+    return Promise.resolve(window.ZXingBrowser);
+  }
+
+  if(!libraryPromise){
+    libraryPromise = new Promise((resolve,reject)=>{
+      const script = document.createElement("script");
+
+      script.src =
+      "https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/umd/zxing-browser.min.js";
+
+      script.onload = ()=>{
+        if(window.ZXingBrowser){
+          resolve(window.ZXingBrowser);
+        }else{
+          reject(new Error("Scanner unavailable"));
+        }
+      };
+
+      script.onerror = ()=>{
+        script.remove();
+        reject(new Error("Unable to load scanner"));
+      };
+
+      document.head.appendChild(script);
+    }).catch(err=>{
+      libraryPromise = null;
+      throw err;
+    });
+  }
+
+  return libraryPromise;
+}
+
+function stopScanner(){
+  scannerActive = false;
+  scanSession++;
+
+  if(scanControls){
+    try{
+      scanControls.stop();
+    }catch(err){}
+    scanControls = null;
+  }
+
+  const video = $("#scan-video");
+
+  if(video.srcObject){
+    video.srcObject.getTracks().forEach(track=>{
+      track.stop();
+    });
+    video.srcObject = null;
+  }
+
+  $("#camera-panel").hidden = true;
+  $("#scan-start").disabled = false;
+}
+
+function validBarcode(code){
+  if(!/^\d{8}$|^\d{12}$|^\d{13}$|^\d{14}$/.test(code)){
+    return false;
+  }
+
+  let sum = 0;
+  let weight = 3;
+
+  for(let i=code.length-2;i>=0;i--){
+    sum += Number(code[i])*weight;
+    weight = weight===3?1:3;
+  }
+
+  return (10-sum%10)%10 === Number(code.slice(-1));
+}
+
+async function lookupBarcode(value){
+  const code = String(value).trim();
+
+  if(!validBarcode(code)){
+    $("#scan-message").textContent =
+    "Invalid barcode. Check the digits and try again.";
+    return;
+  }
+
+  const session = ++lookupSession;
+
+  stopScanner();
+
+  $("#barcode-input").value = code;
+  $("#barcode-go").disabled = true;
+  $("#results").innerHTML = "";
+  $("#detail").innerHTML = "";
+  $("#message").textContent = "";
+  $("#scan-message").textContent =
+  "Looking up barcode "+code+"...";
+
+  const fields = [
+    "code",
+    "product_name",
+    "product_name_en",
+    "brands",
+    "quantity",
+    "countries",
+    "countries_tags",
+    "lang",
+    "lc",
+    "ingredients_text",
+    "ingredients_text_en",
+    "allergens",
+    "allergens_tags",
+    "traces",
+    "traces_tags",
+    "labels",
+    "labels_tags",
+    "image_front_small_url"
+  ].join(",");
+
+  const candidates = [...new Set([
+    code,
+    code.replace(/^0+/,""),
+    code.length===12?"0"+code:code
+  ])];
+
+  const reviewed =
+  barcode({code})===barcode(daring);
+
+  try{
+    let product = null;
+
+    for(const candidate of candidates){
+      const url =
+      "https://world.openfoodfacts.org/api/v2/product/"+
+      encodeURIComponent(candidate)+
+      "?fields="+encodeURIComponent(fields);
+
+      const response = await fetch(url);
+
+      if(session!==lookupSession)return;
+
+      if(response.status===404)continue;
+
+      if(!response.ok){
+        throw new Error("Database unavailable");
+      }
+
+      const data = await response.json();
+
+      if(data.status===1 && data.product){
+        const found = {
+          ...data.product,
+          code:data.product.code||candidate
+        };
+
+        if(barcode(found)===barcode({code})){
+          product = found;
+          break;
+        }
+      }
+    }
+
+    if(session!==lookupSession)return;
+
+    if(product){
+      $("#scan-message").textContent =
+      "Matching barcode found. Confirm the package.";
+      show(normalize(product));
+    }else if(reviewed){
+      $("#scan-message").textContent =
+      "Matching reviewed product found.";
+      show(daring);
+    }else{
+      $("#scan-message").textContent =
+      "Product not found. Gluten-free status is unknown.";
+    }
+
+  }catch(err){
+    if(session!==lookupSession)return;
+
+    if(reviewed){
+      $("#scan-message").textContent =
+      "Showing saved reviewed packaging information.";
+      show(daring);
+    }else{
+      $("#scan-message").textContent =
+      "Database unavailable. Please try again.";
+    }
+  }finally{
+    if(session===lookupSession){
+      $("#barcode-go").disabled = false;
+    }
+  }
+}
+
+$("#barcode-form").onsubmit = e=>{
+  e.preventDefault();
+  lookupBarcode($("#barcode-input").value);
 };
-const barcode=p=>String(p.code||"").replace(/^0+/,"");
-function normalize(p){
-return barcode(p)===barcode(daring)?{...p,...daring}:p;
-}
-function analyze(p){
-const raw=p.ingredients_text_en||p.ingredients_text||"";
-const labels=p.labels_tags||[];
-const gf=p.reviewed||labels.includes("en:gluten-free")||/(^|[,;])\s*gluten[- ]free\s*($|[,;])/i.test(p.labels||"");
-const cert=labels.some(x=>/certified-gluten-free|gluten-free-certification-organization/.test(x));
-const rows=raw.split(/,(?![^()]*\))/).map(x=>x.trim()).filter(Boolean).map(x=>{
-let level="neutral";
-let reason="No obvious gluten source identified";
-if(/\b(wheat|barley|rye|triticale|spelt|farro|einkorn|emmer|durum|semolina|seitan|malt)\b/i.test(x)){
-level="red";
-reason="Gluten-related ingredient identified";
-if(/wheat starch|rice malt|corn malt|distilled|gluten[- ]free/i.test(x)){
-level="yellow";
-reason="Source or processing needs clarification";
-}
-}else if(/\b(oats?|natural flavou?rs?|brewer.s yeast|yeast extract|modified food starch)\b/i.test(x)){
-level="yellow";
-reason="Source or processing may need clarification; not necessarily gluten-containing";
-}else if(/corn flour|rice flour|tapioca starch|corn starch|soy protein/i.test(x)){
-reason="Naturally gluten-free ingredient source";
-}else if(/distilled vinegar/i.test(x)){
-reason="Distillation removes gluten proteins";
-}
-return{x,level,reason};
-});
-const allergens=[p.allergens||"",...(p.allergens_tags||[])].join(" ");
-const traces=[p.traces||"",...(p.traces_tags||[])].join(" ");
-const conflict=rows.some(r=>r.level==="red")||/\b(wheat|gluten|barley|rye)\b/i.test(allergens);
-const cross=/\b(wheat|gluten|barley|rye)\b/i.test(traces)||/may contain[^.;]*(wheat|gluten|barley|rye)/i.test(raw);
-let color="gray",title="Insufficient information";
-if(conflict){
-color=gf?"yellow":"red";
-title=gf?"Conflicting gluten evidence":"Gluten ingredient or allergen flagged";
-}else if(cross){
-color="yellow";
-title="Gluten cross-contact warning";
-}else if(gf){
-color="green";
-title="Labeled gluten-free";
-}else if(raw){
-color="yellow";
-title="No obvious gluten ingredients found";
-}
-return{rows,gf,cert,cross,conflict,color,title};
-}
-function show(p){
-p=normalize(p);
-const a=analyze(p);
-const flagged=a.rows.filter(r=>r.level!=="neutral");
-$("#detail").innerHTML=`
-<div class="panel">
-<h2>${esc(p.product_name_en||p.product_name)}</h2>
-<p class="note">${esc(p.brands)} · ${esc(p.quantity)}</p>
-${p.image_front_small_url?`<img src="${esc(p.image_front_small_url)}" style="max-width:130px;max-height:160px;object-fit:contain" alt="Product packaging">`:""}
-<div class="status ${a.color}">${a.title}</div>
-<h3>Evidence breakdown</h3>
-<p><b>Gluten-free label:</b> ${a.gf?(p.reviewed?"Observed on reviewed packaging":"Claim found in database"):"Not established"}</p>
-<p><b>Certification:</b> ${a.cert?"Database certification indication; not independently verified":"Not established"}</p>
-<p><b>Allergens:</b> ${esc(p.allergens||"Not provided")}</p>
-<p><b>Cross-contact:</b> ${a.cross?"Gluten-related warning found":"Unknown; no gluten warning identified"}</p>
-<h3>Flagged ingredients</h3>
-${flagged.length?flagged.map(r=>`<div class="status ${r.level}">${esc(r.x)}<br><small>${esc(r.reason)}</small></div>`).join(""):a.rows.length?"No specific gluten ingredients flagged.":"Ingredient information unavailable."}
-${a.conflict?"<p>Review the gluten-related ingredient or allergen declaration before consuming.</p>":""}
-<h3>What prevents certification?</h3>
-<p>${a.cert?"Independent certification still needs confirmation.":a.conflict?"Gluten-related evidence needs resolution. Certification status is not established.":"No certification evidence established. This does not mean the product failed certification."}</p>
-<h3>Ingredient breakdown</h3>
-${a.rows.map(r=>`<div class="ingredient"><b style="color:${r.level==="red"?"#9c2922":r.level==="yellow"?"#76500a":"#18231f"}">${r.level==="red"?"✕":r.level==="yellow"?"⚠":"•"} ${esc(r.x)}</b><div class="note">${esc(r.reason)}</div></div>`).join("")||"No ingredient list available."}
-<h3>Source</h3>
-<p class="note">${p.reviewed?"Reviewed Buffalo variety packaging photographs, December 2026. Compare with current packaging.":"Community-maintained Open Food Facts record."}</p>
-<p class="note">Barcode: ${esc(p.code)}</p>
-<p><a href="https://world.openfoodfacts.org/product/${encodeURIComponent(p.code||"")}">View database record</a></p>
-<div class="warning">Check the current package. A gluten-free label is positive evidence, not independent testing. Missing cross-contact information does not prove safety.</div>
-</div>`;
-$("#detail").scrollIntoView({behavior:"smooth"});
-}
-function render(list){
-$("#results").innerHTML='<div class="panel"><strong>Search results</strong><div id="list"></div></div>';
-if(!list.length){
-$("#list").textContent="No matching products found.";
-return;
-}
-list.forEach(p=>{
-const a=analyze(p);
-const b=document.createElement("button");
-b.className="item";
-b.innerHTML=`${p.image_front_small_url?`<img src="${esc(p.image_front_small_url)}" alt="">`:""}<div>${esc(p.product_name_en||p.product_name||"Unnamed product")}<p class="note">${esc(p.brands)} · ${esc(p.quantity)}</p><small class="status ${a.color}" style="display:inline-block;margin:0;padding:6px">${a.title}</small></div>`;
-b.onclick=()=>show(p);
-$("#list").appendChild(b);
-});
-}
-$("#search").onsubmit=async e=>{
-e.preventDefault();
-const q=$("#query").value.trim();
-if(!q)return;
-$("#go").disabled=true;
-$("#message").textContent="Searching...";
-$("#detail").innerHTML="";
-$("#results").innerHTML="";
-const terms=q.toLowerCase().split(/\s+/);
-const local=terms.every(t=>("daring buffalo plant chicken wings "+daring.code).includes(t))?[daring]:[];
-let list=[...local];
-try{
-const params=new URLSearchParams({
-search_terms:q,
-search_simple:"1",
-action:"process",
-json:"1",
-page_size:"40",
-fields:"code,product_name,product_name_en,brands,quantity,countries,countries_tags,lang,lc,ingredients_text,ingredients_text_en,allergens,allergens_tags,traces,traces_tags,labels,labels_tags,image_front_small_url"
-});
-const res=await fetch("https://world.openfoodfacts.org/cgi/search.pl?"+params);
-if(!res.ok)throw Error();
-const data=await res.json();
-list.push(...(data.products||[]).filter(p=>p.product_name_en||p.lang==="en"||p.lc==="en").map(normalize));
-const score=p=>{
-const n=((p.product_name_en||p.product_name||"")+" "+(p.brands||"")).toLowerCase();
-return (p.countries_tags||[]).includes("en:united-states")*20+terms.filter(t=>n.includes(t)).length*8+(n.includes(q.toLowerCase())?10:0);
+
+$("#scan-stop").onclick = ()=>{
+  stopScanner();
+  $("#scan-message").textContent =
+  "Camera closed.";
 };
-list.sort((a,b)=>score(b)-score(a));
-list=list.filter((p,i,arr)=>p.code&&arr.findIndex(x=>barcode(x)===barcode(p))===i).slice(0,15);
-render(list);
-$("#message").textContent="Found "+list.length+" matching products.";
-}catch(err){
-render(local);
-$("#message").textContent="Live database unavailable. Showing matching reviewed records, if any.";
-}finally{
-$("#go").disabled=false;
-}
+
+$("#scan-start").onclick = async ()=>{
+  stopScanner();
+
+  const session = ++scanSession;
+
+  scannerActive = true;
+  $("#scan-start").disabled = true;
+  $("#camera-panel").hidden = false;
+  $("#scan-message").textContent =
+  "Starting camera...";
+
+  try{
+    if(!navigator.mediaDevices?.getUserMedia){
+      throw new Error("Camera unavailable");
+    }
+
+    const ZXing = await loadScanner();
+
+    if(session!==scanSession)return;
+
+    const hints = new Map();
+
+    hints.set(
+      ZXing.DecodeHintType?.POSSIBLE_FORMATS || 2,
+      [6,7,14,15]
+    );
+
+    const reader =
+    new ZXing.BrowserMultiFormatReader(hints);
+
+    const controls =
+    await reader.decodeFromConstraints(
+      {
+        audio:false,
+        video:{
+          facingMode:{ideal:"environment"}
+        }
+      },
+      $("#scan-video"),
+      (result,error,controls)=>{
+        if(!scannerActive ||
+           session!==scanSession ||
+           !result)return;
+
+        const code = result.getText();
+
+        if(!validBarcode(code))return;
+
+        scanControls = controls;
+        stopScanner();
+
+        $("#scan-message").textContent =
+        "Barcode detected: "+code;
+
+        if(navigator.vibrate){
+          navigator.vibrate(100);
+        }
+
+        lookupBarcode(code);
+      }
+    );
+
+    if(session!==scanSession){
+      controls.stop();
+      return;
+    }
+
+    scanControls = controls;
+
+    $("#scan-message").textContent =
+    "Camera ready. Scan the product barcode.";
+
+  }catch(err){
+    if(session!==scanSession)return;
+
+    stopScanner();
+
+    $("#scan-message").textContent =
+    "Unable to start camera. Check Safari camera permissions or enter the barcode manually.";
+  }
 };
-</script>
-</body>
-</html>
+
+$("#search").addEventListener("submit",()=>{
+  lookupSession++;
+  $("#barcode-go").disabled = false;
+  stopScanner();
+  $("#scan-message").textContent =
+  "Search or scan another product.";
+});
+
+window.addEventListener("pagehide",stopScanner);
+
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden)stopScanner();
+});
