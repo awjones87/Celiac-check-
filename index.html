@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#176b50">
+<title>CeliacCheck</title>
+<style>
+:root{--green:#176b50;--ink:#18231f;--muted:#68756f;--bg:#f4f7f5;--line:#dce6e0;--white:#fff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+header{background:var(--green);color:white;padding:calc(18px + env(safe-area-inset-top)) 20px 22px}
+.brand{font-size:25px;font-weight:800;letter-spacing:-.5px}.tag{opacity:.9;font-size:13px;margin-top:3px}
+main{max-width:720px;margin:auto;padding:18px 16px 48px}
+h1{font-size:23px;margin:8px 0 6px}p{line-height:1.45}.sub{color:var(--muted);margin:0 0 16px}
+.search{display:flex;gap:8px}.search input{min-width:0;flex:1;border:1px solid var(--line);border-radius:13px;padding:15px;font-size:16px;background:white}
+button{border:0;border-radius:12px;background:var(--green);color:white;padding:0 17px;font-weight:700;font-size:15px;min-height:48px}
+button:disabled{opacity:.55}.panel{background:white;border:1px solid var(--line);border-radius:16px;padding:16px;margin-top:15px}
+.note{font-size:13px;color:var(--muted)}.status{padding:13px;border-radius:12px;font-weight:750;margin:12px 0}
+.green{background:#e4f3eb;color:#14583d}.yellow{background:#fff3d7;color:#76500a}.red{background:#fde8e6;color:#9c2922}.gray{background:#edf1ef;color:#46534d}
+.item{padding:13px 2px;border-bottom:1px solid var(--line)}.item:last-child{border:0}.item button{min-height:40px;width:100%;text-align:left;background:white;color:var(--ink);padding:7px 0}
+.meta{color:var(--muted);font-size:13px;margin-top:4px}.pill{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:4px 8px;font-size:12px;margin:3px 4px 3px 0}
+ul{padding-left:20px;line-height:1.5}.warning{border-left:4px solid #d79b27;padding:9px 12px;background:#fff8e8;font-size:13px}
+footer{font-size:12px;color:var(--muted);padding:20px 2px}
+a{color:var(--green)}.hidden{display:none}
+</style>
+</head>
+<body>
+<header><div class="brand">🌾 CeliacCheck</div><div class="tag">Clearer information for gluten-free choices</div></header>
+<main>
+  <h1>Check a food product</h1>
+  <p class="sub">Search by product name or brand. Choose the exact product and review the evidence.</p>
+  <form class="search" id="searchForm">
+    <input id="query" type="search" placeholder="Try Schär crackers" autocomplete="off" required>
+    <button id="searchBtn">Search</button>
+  </form>
+  <div id="message" class="note" role="status" style="margin-top:12px">Product information is supplied by Open Food Facts and may be incomplete.</div>
+  <section id="results" class="panel hidden"><strong>Search results</strong><div id="resultList"></div></section>
+  <section id="detail" class="panel hidden" aria-live="polite"></section>
+  <section class="panel">
+    <strong>How CeliacCheck assesses products</strong>
+    <p class="note">This early version screens the available product record. It does not test food, verify factory controls, or independently confirm a manufacturer's claims.</p>
+    <div class="warning">A missing allergen, ingredient, or precautionary statement is not proof that a product is safe for someone with celiac disease. When evidence is incomplete, treat the result as unknown and verify with the manufacturer.</div>
+  </section>
+  <footer>Early MVP · Data source: Open Food Facts · Always check the current package and contact the manufacturer when cross-contact information is unclear.</footer>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let products=[];
+function words(p){return ((p.ingredients_text||"")+" "+(p.ingredients_text_en||"")+" "+(p.allergens||"")+" "+(p.traces||"")).toLowerCase()}
+function assess(p){
+  const ingredients=words(p);
+  const allergens=(p.allergens||"").toLowerCase();
+  const traces=(p.traces||"").toLowerCase();
+  const labels=(p.labels_tags||[]).join(" ").toLowerCase()+" "+(p.labels||"").toLowerCase();
+  const hasGF=/(en:)?gluten-free|gluten free|sans gluten/.test(labels);
+  const glutenTerms=[
+    /\b(wheat|barley|rye|triticale|spelt|farro|einkorn|emmer|durum|semolina|malt|malted barley)\b/,
+    /\b(wheat flour|barley flour|rye flour)\b/
+  ];
+  const contains=glutenTerms.some(r=>r.test((p.ingredients_text||"")+" "+(p.ingredients_text_en||""))) ||
+    /\b(wheat|barley|rye|gluten)\b/.test(allergens);
+  const precaution=/may contain|may contain traces|shared equipment|made in a facility|same facility/.test(ingredients);
+  const missingIngredients=!(p.ingredients_text||p.ingredients_text_en);
+  const missingAllergenData=!(p.allergens||p.allergens_tags);
+  if(contains) return {kind:"red",title:"Gluten indicated in product data",why:["The available ingredient or allergen record includes a gluten-related term."],caveat:"Avoid unless the manufacturer confirms the current product is suitable for a gluten-free diet and the record is corrected."};
+  if(hasGF && !precaution && !missingIngredients) return {kind:"yellow",title:"Gluten-free claim found — verify package",why:["The database record includes a gluten-free label claim.","This database entry is not independent certification or a guarantee about this package."],caveat:"Check the exact package for a gluten-free claim, current ingredients, and any precautionary statement. This app has not independently verified the claim."};
+  const why=[];
+  if(!hasGF) why.push("No gluten-free label claim was found in the available record.");
+  if(precaution) why.push("A precautionary or cross-contact statement appears in the available text; its exact meaning needs review.");
+  if(missingIngredients) why.push("Ingredient information is missing.");
+  if(missingAllergenData) why.push("Allergen information is missing or incomplete.");
+  if(!why.length) why.push("The available record does not provide enough evidence to establish celiac suitability.");
+  return {kind:"yellow",title:"Needs verification",why,caveat:"Do not treat this result as safe. Check the current package and contact the manufacturer about ingredients and cross-contact controls."};
+}
+function showProduct(p){
+ const a=assess(p), name=p.product_name||p.product_name_en||"Unnamed product";
+ const ingredients=p.ingredients_text||p.ingredients_text_en||"Not provided";
+ const allergens=p.allergens||"Not provided";
+ const traces=p.traces||"Not provided";
+ $("#detail").classList.remove("hidden");
+ $("#detail").innerHTML=`<h2>${esc(name)}</h2><div class="meta">${esc([p.brands,p.quantity,p.countries].filter(Boolean).join(" · "))}</div>
+ <div class="status ${a.kind}">${esc(a.title)}</div><strong>Why this result?</strong><ul>${a.why.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>
+ <strong>Ingredients listed</strong><p>${esc(ingredients)}</p>
+ <strong>Allergens declared</strong><p>${esc(allergens)}</p>
+ <strong>Traces / may contain data</strong><p>${esc(traces)}</p>
+ <div class="warning">${esc(a.caveat)}</div>
+ <p class="note">Database record: <a href="https://world.openfoodfacts.org/product/${encodeURIComponent(p.code||"")}" target="_blank" rel="noopener">View on Open Food Facts</a>. Barcode: ${esc(p.code||"not listed")}.</p>`;
+ $("#detail").scrollIntoView({behavior:"smooth",block:"start"});
+}
+function renderResults(list){
+ $("#resultList").innerHTML="";
+ if(!list.length){$("#resultList").innerHTML="<p>No matching products found. Try a shorter search or exact brand name.</p>";return}
+ list.forEach((p,i)=>{
+  const d=document.createElement("div");d.className="item";
+  const b=document.createElement("button");
+  b.innerHTML=`<strong>${esc(p.product_name||p.product_name_en||"Unnamed product")}</strong><div class="meta">${esc([p.brands,p.quantity,p.code].filter(Boolean).join(" · "))}</div>`;
+  b.onclick=()=>showProduct(p);d.appendChild(b);$("#resultList").appendChild(d);
+ });
+}
+$("#searchForm").addEventListener("submit",async e=>{
+ e.preventDefault();const q=$("#query").value.trim();if(!q)return;
+ $("#searchBtn").disabled=true;$("#message").textContent="Searching product database…";$("#detail").classList.add("hidden");$("#results").classList.add("hidden");
+ try{
+  const url="https://world.openfoodfacts.org/cgi/search.pl?"+new URLSearchParams({search_terms:q,search_simple:"1",action:"process",json:"1",page_size:"15",fields:"code,product_name,product_name_en,brands,quantity,countries,ingredients_text,ingredients_text_en,allergens,allergens_tags,traces,labels,labels_tags"});
+  const res=await fetch(url,{headers:{"Accept":"application/json"}});
+  if(!res.ok)throw new Error("Database request failed");
+  const data=await res.json();products=data.products||[];$("#results").classList.remove("hidden");renderResults(products);
+  $("#message").textContent=`Found ${products.length} matching records. Select the exact product and compare it with the package in your hand.`;
+ }catch(err){$("#message").textContent="Could not reach the product database. Check your connection and try again."}
+ finally{$("#searchBtn").disabled=false}
+});
+</script>
+</body>
+</html>
